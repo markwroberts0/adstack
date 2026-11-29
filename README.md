@@ -1,66 +1,57 @@
 # Adstack
 
-**Advertising campaigns as code.** Declare campaigns in YAML, review a plan of exactly what will change, then apply it: the workflow Terraform uses for infrastructure, built for ad platforms. An [MCP server](https://github.com/markwroberts0/adstack/blob/main/docs/mcp.md) lets AI assistants such as Claude validate, plan and (when you allow it) apply changes too.
+**Terraform for Google Ads.**
+
+Keep your ad campaigns in Git. Define budgets, keywords and ad copy in YAML, review the diff before anything changes, and apply the plan to your ad account. Adstack is an open-source CLI with an offline sandbox and an MCP server for AI assistants.
 
 [![CI](https://github.com/markwroberts0/adstack/actions/workflows/ci.yml/badge.svg)](https://github.com/markwroberts0/adstack/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/adstack.svg)](https://pypi.org/project/adstack/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/markwroberts0/adstack/blob/main/LICENSE)
 
-```console
-$ adstack plan --out launch.plan.json
-Adstack will perform the following actions in Google Ads account 123-456-7890:
+[Quick start](#quick-start) · [Example YAML](#configuration) · [Connect Google Ads](#connect-google-ads) · [MCP setup](#use-with-ai-assistants-mcp) · [How it works](#how-it-works)
 
-  + campaign running-shoes  (status = PAUSED, type = SEARCH, bidding = MANUAL_CPC, networks = Google Search only, geo_targeting = PRESENCE)
-      + daily budget  (amount = 25.00 USD)
-      + location 2840
-      + negative keyword "free"
-      + negative keyword "jobs"
-      + ad group road  (cpc_bid = 1.10 USD)
-          + keyword [road running shoes]
-          + keyword [running shoes for men]
-          + responsive search ad  (template = running-shoes, headlines = 3, descriptions = 2, final_url = https://www.example.com/running-shoes)
+Say you want to raise a campaign's daily budget from $10 to $20. Change one line of YAML and run `adstack plan`. The plan shows you exactly what you're approving:
 
-Plan: 9 to add, 0 to change, 0 to remove.
+```diff
+    campaign search
+      ~ daily budget
+            amount: 10.00 USD -> 20.00 USD
 
-$ adstack apply launch.plan.json
-...
-Apply complete! Resources: 9 added, 0 changed, 0 removed.
-Receipt: .adstack/receipts/20261126T133746Z-44e0f9dbfe49.json
+Applying this plan also requires explicit permission:
+ --allow-budget-increase    a budget or bid on an existing resource will increase
+
+Plan: 0 to add, 1 to change, 0 to remove.
 ```
 
-This is the plan for the configuration shown [below](#configuration).
+Commit the configuration, review it in a pull request, then apply a saved plan. If someone edits the account by hand, the next plan picks up drift in the managed settings.
 
-## Why Adstack
+**Status: alpha.** Google Ads Search campaigns with manual CPC bidding are supported today. Plan and apply are tested against the local sandbox; the REST integration has not yet been exercised against a live Google Ads account. Start with a [Google Ads test account](https://developers.google.com/google-ads/api/docs/best-practices/test-accounts) before using real campaigns.
 
-- **Reviewable.** Campaign changes go through pull requests and a plan you read before anything happens.
-- **Safe by default.** New campaigns start paused. Enabling a campaign, raising a budget or bid, and touching a campaign that is serving each need an explicit flag. A saved plan is re-verified against the live account before it is applied, and the platform validates every request before it commits. Adstack never deletes campaigns, ad groups, keywords or ads.
-- **Convergent.** The account is made to match the configuration. Changes made by hand show up in the next plan.
-- **AI-ready.** The MCP server gives assistants the same validate → plan → apply loop, with applying disabled unless you turn it on.
-- **Try it offline.** A local sandbox account runs the whole workflow without an ad account or credentials.
+## Quick start
 
-**Status: alpha.** The first provider is **Google Ads** (Search campaigns with manual CPC bidding, exact-match keywords, responsive search ads, negative keywords and location targeting). The plan/apply logic is covered by tests against the sandbox, but the REST integration has not yet been exercised against a live Google Ads account; run it against a [test account](https://developers.google.com/google-ads/api/docs/best-practices/test-accounts) first. More providers are welcome; see [CONTRIBUTING.md](https://github.com/markwroberts0/adstack/blob/main/CONTRIBUTING.md).
-
-## Install
-
-Adstack needs Python 3.11 or later.
+Try the entire workflow without a Google Ads account, API credentials or ad spend. Requires Python 3.11+.
 
 ```bash
-pip install "adstack[mcp]"   # CLI and MCP server
+pip install adstack
+
+adstack init my-ads
+adstack validate my-ads
+adstack plan my-ads --sandbox --out launch.plan.json
+adstack apply launch.plan.json         # review the plan and type 'yes'
+adstack plan my-ads --sandbox          # No changes.
 ```
 
-Omit `[mcp]` if you only need the CLI. To work on Adstack itself, see [CONTRIBUTING.md](https://github.com/markwroberts0/adstack/blob/main/CONTRIBUTING.md).
+To reproduce the budget diff above, change `daily_budget: 10.00` to `daily_budget: 20.00` in `my-ads/adstack.yaml` and run `adstack plan my-ads --sandbox` again.
 
-## Quick start (no ad account needed)
+The sandbox lives in `.adstack/sandbox/` in the current directory. It executes the same operations Adstack sends to Google and enforces the request rules Adstack relies on. It doesn't review ads, serve them or spend money. Two complete examples are in [`examples/`](https://github.com/markwroberts0/adstack/tree/main/examples/).
 
-```bash
-adstack init my-ads                   # write an annotated starter configuration
-adstack validate my-ads               # offline checks
-adstack plan my-ads --sandbox         # plan against a local sandbox account
-adstack apply my-ads --sandbox        # apply after typing 'yes'
-adstack plan my-ads --sandbox         # No changes.
-```
+## Why use Adstack?
 
-The sandbox lives in `.adstack/sandbox/` in the current directory. It applies the same API operations Adstack sends to Google and enforces the same request rules, but it does not review ads or serve them. Two complete examples are in [`examples/`](https://github.com/markwroberts0/adstack/tree/main/examples/).
+- **Campaigns in version control.** Budgets, keywords, ads and targeting are reviewable YAML. Use pull requests and CI to review changes.
+- **Plan before applying.** Every plan reads the account, compares the managed resources with your configuration and lists the changes. Saved plans are re-verified against the account before applying.
+- **Spending safeguards.** New campaigns start paused. Enabling a campaign, increasing a budget or bid, and editing a serving campaign each require an explicit flag. Adstack never deletes campaigns, ad groups, keywords or ads.
+- **AI assistants with limits.** The MCP server can validate configurations, plan changes and read reports. Applying to a real account is disabled unless explicitly enabled.
+- **No local state file.** Namespaced campaign names define ownership; Adstack leaves campaigns outside its namespace alone.
 
 ## Configuration
 
@@ -147,7 +138,10 @@ Then use the commands without `--sandbox`. Before enabling a campaign, check bil
 
 ## Use with AI assistants (MCP)
 
+Install the MCP extra and connect your client. For example, in Claude Code:
+
 ```bash
+pip install "adstack[mcp]"
 claude mcp add adstack -- adstack mcp --sandbox --root /path/to/your/ads    # Claude Code, sandbox
 ```
 
